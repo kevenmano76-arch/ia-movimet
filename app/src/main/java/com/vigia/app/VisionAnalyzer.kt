@@ -87,7 +87,7 @@ class VisionAnalyzer(
     )
 
     // Modelo PRECISO de pose: rastreio de mão muito melhor
-    private val poseDetector = PoseDetection.getAccurateClient(
+    private val poseDetector = PoseDetection.getClient(
         AccuratePoseDetectorOptions.Builder()
             .setDetectorMode(AccuratePoseDetectorOptions.STREAM_MODE)
             .build()
