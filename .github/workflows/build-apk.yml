@@ -54,7 +54,9 @@ jobs:
           body: |
             APK do VigIA v1.1 — assistente visual para Android 👁️🧡
 
-            **Novidades da v1.1:** deteção anti-falsos-positivos (rigorosa e estável), tomada identificada corretamente, rastreio de mãos melhorado (modelo preciso, pontos conectados), sem fala de "modo deitado/em pé" e sem zoom automático no rosto.
+            **Novidades da v1.1:** detecção anti-falsos-positivos (rigorosa e estável), tomada identificada corretamente, rastreio de mãos melhorado (modelo preciso, pontos conectados), sem fala de "modo deitado/em pé" e sem zoom automático no rosto.
 
             **Como instalar:** baixe o arquivo `app-debug.apk` abaixo no seu celular, toque nele e permita a instalação de fontes desconhecidas quando o Android pedir.
           files: app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
+          overwrite_files: true
