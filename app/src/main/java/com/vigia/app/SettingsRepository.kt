@@ -8,7 +8,8 @@ data class VigiaSettings(
     val speakOnFocus: Boolean = true,    // fala ao focar um objeto
     val detectObjects: Boolean = true,
     val detectFaces: Boolean = true,
-    val detectHands: Boolean = true
+    val detectHands: Boolean = true,
+    val strictMode: Boolean = true       // detecção rigorosa: bem menos falsos positivos
 )
 
 class SettingsRepository(context: Context) {
@@ -20,7 +21,8 @@ class SettingsRepository(context: Context) {
         speakOnFocus = prefs.getBoolean("speakOnFocus", true),
         detectObjects = prefs.getBoolean("detectObjects", true),
         detectFaces = prefs.getBoolean("detectFaces", true),
-        detectHands = prefs.getBoolean("detectHands", true)
+        detectHands = prefs.getBoolean("detectHands", true),
+        strictMode = prefs.getBoolean("strictMode", true)
     )
 
     fun save(s: VigiaSettings) {
@@ -31,6 +33,7 @@ class SettingsRepository(context: Context) {
             .putBoolean("detectObjects", s.detectObjects)
             .putBoolean("detectFaces", s.detectFaces)
             .putBoolean("detectHands", s.detectHands)
+            .putBoolean("strictMode", s.strictMode)
             .apply()
     }
 }

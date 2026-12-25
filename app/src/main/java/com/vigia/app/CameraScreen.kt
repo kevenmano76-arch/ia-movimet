@@ -7,7 +7,6 @@ import android.graphics.RectF
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -42,7 +41,6 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardVoice
-import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -96,7 +94,6 @@ fun CameraRootScreen(
     var vision by remember { mutableStateOf<VisionResult?>(null) }
     var centralOpen by remember { mutableStateOf(false) }
     var chatOpen by remember { mutableStateOf(false) }
-    var zoomOn by remember { mutableStateOf(false) }
     var orientationMode by remember { mutableStateOf("") }
     var focusedEntry by remember { mutableStateOf<KBEntry?>(null) }
     var focusedDist by remember { mutableStateOf<Float?>(null) }
@@ -104,13 +101,14 @@ fun CameraRootScreen(
     var showTagFaceId by remember { mutableStateOf<Int?>(null) }
     var registeredFaces by remember { mutableStateOf(faceRepo.list().toList()) }
     var lastVoiceKey by remember { mutableStateOf("") }
+    var lastVoiceAt by remember { mutableStateOf(0L) }
+    val lastFocusSpokenAt = remember { mutableMapOf<String, Long>() }
     var lastAutoDesc by remember { mutableStateOf("") }
     val faceTags = remember { mutableStateMapOf<Int, String>() }
     val messages = remember { mutableStateListOf<ChatMsg>() }
     val focusTracker = remember { FocusTracker(2500L) }
 
     val cfgState = rememberUpdatedState(cfg)
-    var cameraControl by remember { mutableStateOf<Camera?>(null) }
     val previewViewRef = remember { mutableStateOf<PreviewView?>(null) }
 
     // ---------- Câmera + analisador ----------
@@ -120,6 +118,7 @@ fun CameraRootScreen(
             detectObjects = { cfgState.value.detectObjects },
             detectFaces = { cfgState.value.detectFaces },
             detectHands = { cfgState.value.detectHands },
+            strictMode = { cfgState.value.strictMode },
             onResult = { result -> vision = result }
         )
     }
@@ -131,11 +130,10 @@ fun CameraRootScreen(
         }
     }
 
-    // ---------- Orientação: modo em pé / modo deitado ----------
+    // ---------- Orientação: modo em pé / modo deitado (só o selo na tela, sem fala) ----------
     DisposableEffect(Unit) {
         val monitor = OrientationMonitor(context) { mode ->
             orientationMode = mode
-            voice.speak(mode)
         }
         if (monitor.canDetectOrientation()) monitor.enable()
         onDispose { monitor.disable() }
@@ -229,17 +227,24 @@ fun CameraRootScreen(
         focusedDist = candidato?.distanceM?.takeIf { focusTracker.focused != null }
 
         if (novoFoco != null && candidato != null) {
-            val curto = KnowledgeBase.resumoCurto(candidato.entry) +
-                ". Distância estimada: ${KnowledgeBase.formatarDistancia(candidato.distanceM)}."
-            if (cfg.speakOnFocus || cfg.voiceChat) voice.speak(curto)
-            adicionarMsg(false, "Foquei em: $novoFoco 🎯. Toque no objeto para eu pesquisar mais.")
+            val agoraFoco = System.currentTimeMillis()
+            val ultimaVez = lastFocusSpokenAt[novoFoco] ?: 0L
+            if (agoraFoco - ultimaVez > 12000L) {
+                lastFocusSpokenAt[novoFoco] = agoraFoco
+                val curto = KnowledgeBase.resumoCurto(candidato.entry) +
+                    ". Distância estimada: ${KnowledgeBase.formatarDistancia(candidato.distanceM)}."
+                if (cfg.speakOnFocus || cfg.voiceChat) voice.speak(curto)
+                adicionarMsg(false, "Foquei em: $novoFoco 🎯. Toque no objeto para eu pesquisar mais.")
+            }
         }
     }
 
-    // ---------- Chat de voz: VigIA fala tudo que rastreia ----------
+    // ---------- Chat de voz: VigIA fala tudo que rastreia (com intervalo, sem spam) ----------
     LaunchedEffect(vision, cfg.voiceChat) {
         if (!cfg.voiceChat) return@LaunchedEffect
         val v = vision ?: return@LaunchedEffect
+        val agora = System.currentTimeMillis()
+        if (agora - lastVoiceAt < 6000L) return@LaunchedEffect
         val face = v.faces.maxByOrNull { it.rect.width() * it.rect.height() }
         if (face != null) {
             val tag = faceTags[face.id]
@@ -249,6 +254,7 @@ fun CameraRootScreen(
             val chave = "face-${tag ?: ""}-$status-$sexo"
             if (chave != lastVoiceKey) {
                 lastVoiceKey = chave
+                lastVoiceAt = agora
                 val quem = if (tag != null) "Rosto de $tag." else "Rosto detectado."
                 voice.speak("$quem Status $status. Sexo aparente $sexo. Idade estimada $idade.")
             }
@@ -258,6 +264,7 @@ fun CameraRootScreen(
                 val chave = "obj-${obj.label}"
                 if (chave != lastVoiceKey) {
                     lastVoiceKey = chave
+                    lastVoiceAt = agora
                     if (obj.entry.categoria == "animal") {
                         voice.speak(FaceAnalysis.comportamentoAnimal(obj.label))
                     } else {
@@ -268,16 +275,7 @@ fun CameraRootScreen(
         }
     }
 
-    // ---------- Zoom digital no rosto ----------
-    LaunchedEffect(zoomOn) {
-        val cam = cameraControl ?: return@LaunchedEffect
-        try {
-            val maxZoom = cam.cameraInfo.zoomState.value?.maxZoomRatio ?: 1f
-            val alvo = if (zoomOn) minOf(2.2f, maxZoom) else 1f
-            cam.cameraControl.setZoomRatio(alvo)
-        } catch (_: Exception) {
-        }
-    }
+    // ---------- Zoom digital no rosto: REMOVIDO na v1.1 a pedido do usuário ----------
 
     // ---------- Ao abrir "Falar com VigIA", ele escreve sobre o objeto focado ----------
     LaunchedEffect(chatOpen) {
@@ -314,7 +312,7 @@ fun CameraRootScreen(
                                 .build()
                             analysis.setAnalyzer(analysisExecutor, analyzer)
                             provider.unbindAll()
-                            cameraControl = provider.bindToLifecycle(
+                            provider.bindToLifecycle(
                                 lifecycleOwner,
                                 CameraSelector.DEFAULT_BACK_CAMERA,
                                 preview,
@@ -461,7 +459,7 @@ fun CameraRootScreen(
             )
         }
 
-        // ---------- Abas laterais (zoom e falar com VigIA) ----------
+        // ---------- Aba lateral: falar com VigIA ----------
         if (!centralOpen) {
             Column(
                 modifier = Modifier
@@ -470,32 +468,6 @@ fun CameraRootScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.End
             ) {
-                val temRostoOuAnimal = (vision?.faces?.isNotEmpty() == true) ||
-                    (vision?.objects?.any { it.entry.categoria == "animal" } == true)
-                if (temRostoOuAnimal) {
-                    Column(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color.Black.copy(alpha = if (zoomOn) 0.65f else 0.4f))
-                            .border(
-                                1.dp,
-                                if (zoomOn) cores.orange else cores.cardBorder,
-                                RoundedCornerShape(18.dp)
-                            )
-                            .clickable { zoomOn = !zoomOn }
-                            .padding(horizontal = 10.dp, vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            Icons.Default.ZoomIn,
-                            contentDescription = "Zoom no rosto",
-                            tint = if (zoomOn) cores.orange else Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Text("Zoom", color = Color.White, fontSize = 10.sp)
-                    }
-                }
-
                 Column(
                     modifier = Modifier
                         .clip(RoundedCornerShape(18.dp))

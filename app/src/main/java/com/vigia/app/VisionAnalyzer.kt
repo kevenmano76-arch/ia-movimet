@@ -49,13 +49,15 @@ data class VisionResult(
 )
 
 /**
- * Analisa o fluxo da câmera com 4 detectores do ML Kit (todos offline):
- * objetos, rótulos de cena, rostos (com contornos = "poros") e mãos (pose).
+ * Analisa o fluxo da câmera com 4 detectores do ML Kit (todos offline).
+ * v1.1: confiança mínima alta, exigência de estabilidade anti-falsos-positivos,
+ * rosto no modo preciso e mãos só quando uma pessoa real está na cena.
  */
 class VisionAnalyzer(
     private val detectObjects: () -> Boolean,
     private val detectFaces: () -> Boolean,
     private val detectHands: () -> Boolean,
+    private val strictMode: () -> Boolean,
     private val onResult: (VisionResult) -> Unit
 ) : ImageAnalysis.Analyzer {
 
@@ -69,31 +71,37 @@ class VisionAnalyzer(
 
     private val labeler = ImageLabeling.getClient(
         ImageLabelerOptions.Builder()
-            .setConfidenceThreshold(0.55f)
+            .setConfidenceThreshold(0.5f)
             .build()
     )
 
+    // Modo PRECISO + tamanho mínimo de rosto: bem menos rosto fantasma
     private val faceDetector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
-            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+            .setMinFaceSize(0.15f)
             .build()
     )
 
-    private val poseDetector = PoseDetection.getClient(
+    // Modelo PRECISO de pose: rastreio de mão muito melhor
+    private val poseDetector = PoseDetection.getAccurateClient(
         PoseDetectorOptions.Builder()
             .setDetectorMode(PoseDetectorOptions.STREAM_MODE)
             .build()
     )
 
     private var lastAnalysis = 0L
+    private var lastPersonSeen = 0L
+    private val objStabilizer = LabelStabilizer()
+    private val faceStabilizer = FaceStabilizer()
 
     @ExperimentalGetImage
     override fun analyze(imageProxy: ImageProxy) {
         val now = System.currentTimeMillis()
-        if (now - lastAnalysis < 140L) {
+        if (now - lastAnalysis < 160L) {
             imageProxy.close()
             return
         }
@@ -107,10 +115,13 @@ class VisionAnalyzer(
         val rotation = imageProxy.imageInfo.rotationDegrees
         val image = InputImage.fromMediaImage(media, rotation)
 
-        // Dimensões no espaço já rotacionado (é onde o ML Kit devolve as caixas)
         val rotated = rotation == 90 || rotation == 270
         val imgW = if (rotated) imageProxy.height else imageProxy.width
         val imgH = if (rotated) imageProxy.width else imageProxy.height
+
+        val strict = strictMode()
+        val minConf = if (strict) 0.72f else 0.58f
+        val minConsecutive = if (strict) 3 else 2
 
         val wantObjects = detectObjects()
         val wantFaces = detectFaces()
@@ -119,57 +130,78 @@ class VisionAnalyzer(
         val objTask = if (wantObjects) objectDetector.process(image) else null
         val labelTask = if (wantObjects) labeler.process(image) else null
         val faceTask = if (wantFaces) faceDetector.process(image) else null
-        val poseTask = if (wantHands) poseDetector.process(image) else null
+        // Mãos só são rastreadas quando uma pessoa real esteve na cena há pouco
+        val personRecently = now - lastPersonSeen < 3000L
+        val poseTask = if (wantHands && personRecently) poseDetector.process(image) else null
 
         val tasks = listOfNotNull(objTask, labelTask, faceTask, poseTask)
 
         Tasks.whenAllComplete(tasks)
             .addOnSuccessListener {
                 try {
+                    // ---------- Rótulos da cena (só os de confiança alta) ----------
                     val sceneLabels = mutableListOf<String>()
+                    val rawSceneLabels = mutableListOf<Pair<String, Float>>()
                     labelTask?.let { t ->
                         if (t.isSuccessful) {
-                            t.result.forEach { l -> sceneLabels.add(l.text) }
-                        }
-                    }
-
-                    // Melhor rótulo da cena que existe no bunker de dados
-                    val sceneEntry: KBEntry? = sceneLabels.firstNotNullOfOrNull { KnowledgeBase.find(it) }
-
-                    val objects = mutableListOf<TrackedObj>()
-                    objTask?.let { t ->
-                        if (t.isSuccessful) {
-                            t.result.forEachIndexed { index, obj ->
-                                val box = RectF(obj.boundingBox)
-                                val classifierLabel = obj.labels.maxByOrNull { it.confidence }?.text
-                                val entry = when {
-                                    obj.labels.any { KnowledgeBase.find(it.text) != null } ->
-                                        obj.labels.firstNotNullOfOrNull { KnowledgeBase.find(it.text) }!!
-                                    else -> null
-                                }
-                                val isLargest = index == 0
-                                val chosen = entry
-                                    ?: (if (isLargest) sceneEntry else null)
-                                    ?: KnowledgeBase.entradaGenerica(classifierLabel ?: sceneLabels.firstOrNull() ?: "objeto")
-                                val dist = estimarDistancia(box, chosen.alturaMediaM, imgH)
-                                objects.add(
-                                    TrackedObj(
-                                        id = index,
-                                        rect = box,
-                                        label = chosen.nome,
-                                        entry = chosen,
-                                        distanceM = dist
-                                    )
-                                )
+                            t.result.forEach { l ->
+                                rawSceneLabels.add(l.text to l.confidence)
+                                if (l.confidence >= minConf) sceneLabels.add(l.text)
                             }
                         }
                     }
 
-                    // Nenhuma caixa detectada, mas a cena tem rótulo conhecido:
-                    // cria um alvo central para o VigIA conseguir focar (ex.: tomada na parede)
-                    if (objects.isEmpty() && sceneEntry != null) {
+                    // Pessoa na cena? (para liberar o rastreio das mãos)
+                    val personWords = listOf("person", "people", "human", "man", "woman", "boy", "girl", "child", "pessoa")
+                    if (rawSceneLabels.any { p -> p.second >= 0.5f && personWords.any { w -> p.first.lowercase().contains(w) } }) {
+                        lastPersonSeen = now
+                    }
+
+                    // Melhor rótulo da cena que existe no bunker (ordem = maior confiança primeiro)
+                    val sceneEntry: KBEntry? = sceneLabels.firstNotNullOfOrNull { KnowledgeBase.find(it) }
+
+                    // ---------- Objetos ----------
+                    val rawObjects = mutableListOf<TrackedObj>()
+                    objTask?.let { t ->
+                        if (t.isSuccessful) {
+                            t.result.forEachIndexed { index, obj ->
+                                val box = RectF(obj.boundingBox)
+                                // Caixas minúsculas são ruído: ignora
+                                if (box.width() < imgW * 0.08f || box.height() < imgH * 0.08f) return@forEachIndexed
+
+                                val melhorLabel = obj.labels.maxByOrNull { it.confidence }
+                                val entryDoObjeto = obj.labels
+                                    .sortedByDescending { it.confidence }
+                                    .firstNotNullOfOrNull { l -> KnowledgeBase.find(l.text) }
+
+                                val escolhido = when {
+                                    entryDoObjeto != null -> entryDoObjeto
+                                    index == 0 && sceneEntry != null -> sceneEntry
+                                    !strict && melhorLabel != null && melhorLabel.confidence >= 0.65f ->
+                                        KnowledgeBase.entradaGenerica(melhorLabel.text)
+                                    else -> null // no modo rigoroso, desconhecido não vira spam na tela
+                                }
+
+                                if (escolhido != null) {
+                                    rawObjects.add(
+                                        TrackedObj(
+                                            id = index,
+                                            rect = box,
+                                            label = escolhido.nome,
+                                            entry = escolhido,
+                                            distanceM = estimarDistancia(box, escolhido.alturaMediaM, imgH)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Nenhuma caixa, mas a cena tem rótulo CONFIÁVEL e conhecido:
+                    // alvo central (ex.: tomada na parede)
+                    if (rawObjects.isEmpty() && sceneEntry != null) {
                         val box = RectF(imgW * 0.32f, imgH * 0.34f, imgW * 0.68f, imgH * 0.66f)
-                        objects.add(
+                        rawObjects.add(
                             TrackedObj(
                                 id = 99,
                                 rect = box,
@@ -180,17 +212,23 @@ class VisionAnalyzer(
                         )
                     }
 
-                    val faces = mutableListOf<TrackedFace>()
+                    // Filtro de estabilidade: só mostra o que persiste vários quadros
+                    val objects = objStabilizer.filter(rawObjects, minConsecutive)
+
+                    // ---------- Rostos (precisos + estáveis + tamanho mínimo) ----------
+                    val rawFaces = mutableListOf<TrackedFace>()
                     faceTask?.let { t ->
                         if (t.isSuccessful) {
                             t.result.forEachIndexed { index, face ->
+                                val box = RectF(face.boundingBox)
+                                if (box.width() < imgW * 0.10f) return@forEachIndexed
                                 val contours = face.allContours
                                     .filter { it.points.isNotEmpty() }
                                     .map { c -> c.points.map { PointF(it.x, it.y) } }
-                                faces.add(
+                                rawFaces.add(
                                     TrackedFace(
                                         id = index,
-                                        rect = RectF(face.boundingBox),
+                                        rect = box,
                                         smile = face.smilingProbability ?: -1f,
                                         olhoEsq = face.leftEyeOpenProbability ?: -1f,
                                         olhoDir = face.rightEyeOpenProbability ?: -1f,
@@ -200,7 +238,11 @@ class VisionAnalyzer(
                             }
                         }
                     }
+                    if (rawFaces.isNotEmpty()) lastPersonSeen = now
+                    val faceEstavel = faceStabilizer.update(rawFaces.isNotEmpty())
+                    val faces = if (faceEstavel) rawFaces else emptyList()
 
+                    // ---------- Mãos (só com pessoa na cena, modelo preciso) ----------
                     val hands = mutableListOf<TrackedHand>()
                     poseTask?.let { t ->
                         if (t.isSuccessful) {
@@ -247,7 +289,7 @@ class VisionAnalyzer(
         }
         return tipos.mapNotNull { tipo ->
             val lm = pose.getPoseLandmark(tipo)
-            if (lm != null && lm.inFrameLikelihood > 0.5f) PointF(lm.position.x, lm.position.y) else null
+            if (lm != null && lm.inFrameLikelihood > 0.4f) PointF(lm.position.x, lm.position.y) else null
         }
     }
 
