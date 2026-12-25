@@ -27,7 +27,17 @@ jobs:
           gradle-version: '8.6'
 
       - name: Compilar APK
-        run: gradle :app:assembleDebug --stacktrace
+        run: gradle :app:assembleDebug --stacktrace 2>&1 | tee build-log.txt
+
+      - name: Salvar log no repositório (somente se falhar)
+        if: failure()
+        run: |
+          tail -n 400 build-log.txt > ultimo-build.log 2>/dev/null || echo "sem log" > ultimo-build.log
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f ultimo-build.log
+          git commit -m "log do build automático [skip ci]" || true
+          git push || true
 
       - name: Guardar APK como artefato
         uses: actions/upload-artifact@v4
