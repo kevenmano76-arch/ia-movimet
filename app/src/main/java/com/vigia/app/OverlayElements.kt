@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -21,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -202,7 +205,7 @@ fun FaceMeshDots(
     }
 }
 
-/** Pontinhos do rastreio da mão ("poros" da mão). */
+/** Rastreio da mão: pontos conectados (pulso → dedos), bem visível. */
 @Composable
 fun HandDots(
     hand: TrackedHand,
@@ -212,26 +215,36 @@ fun HandDots(
     viewH: Float,
     cores: VigiaColors
 ) {
-    hand.points.forEach { p ->
-        val mp = mapPoint(p, imgW, imgH, viewW, viewH)
-        Box(
-            modifier = Modifier
-                .offset { IntOffset((mp.x - 4f).roundToInt(), (mp.y - 4f).roundToInt()) }
-                .size(8.dp)
-                .alpha(0.85f)
-                .border(2.dp, cores.orangeSoft, CircleShape)
-                .background(cores.orange.copy(alpha = 0.35f), CircleShape)
-        )
+    val pts = hand.points.map { p -> mapPoint(p, imgW, imgH, viewW, viewH) }
+    if (pts.isEmpty()) return
+
+    val linha = cores.orangeSoft
+    val ponto = cores.orange
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        // Linhas do pulso até cada ponto (dedos)
+        val pulso = pts.first()
+        for (i in 1 until pts.size) {
+            drawLine(
+                color = linha,
+                start = Offset(pulso.x, pulso.y),
+                end = Offset(pts[i].x, pts[i].y),
+                strokeWidth = 5f
+            )
+        }
+        // Pontos grandes e visíveis
+        pts.forEach { p ->
+            drawCircle(color = ponto.copy(alpha = 0.5f), radius = 12f, center = Offset(p.x, p.y))
+            drawCircle(color = linha, radius = 7f, center = Offset(p.x, p.y))
+        }
     }
-    val pulso = hand.points.firstOrNull()
-    if (pulso != null) {
-        val mp = mapPoint(pulso, imgW, imgH, viewW, viewH)
-        Text(
-            text = "✋ mão",
-            color = cores.orangeSoft,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.offset { IntOffset(mp.x.roundToInt(), (mp.y + 10f).roundToInt()) }
-        )
-    }
+
+    val pulso = pts.first()
+    Text(
+        text = "✋ mão detectada",
+        color = cores.orangeSoft,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.offset { IntOffset(pulso.x.roundToInt(), (pulso.y + 14f).roundToInt()) }
+    )
 }

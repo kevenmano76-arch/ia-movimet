@@ -15,10 +15,9 @@ App Android (APK) estilo Jarvis: aponte a câmera, o VigIA **rastreia tudo ao re
 - 👤 **Rostos registrados** — analisa o rosto, você coloca um nome, ele tira uma foto e guarda; tudo na Central, com botão editar
 - 😊 **Status do rosto** — feliz, normal, entediado, possível raiva (estimativas), idade e homem/mulher estimados
 - 🐾 **Animais** — qual animal é e comportamento estimado (calmo, normal, agressivo)
-- ✋ **Rastreio das mãos** — pontinhos como os "poros" do rosto
-- 🔍 **Zoom digital no rosto** com os poros do rastreio facial
+- ✋ **Rastreio das mãos** — pontos conectados como os "poros" do rosto
 - 🗣️ **Falar com VigIA** — chat por texto ou voz, com **chat de voz** ligável (ele fala tudo que rastreia)
-- 📱 **Modo em pé / modo deitado** — ele avisa por voz
+- 📱 **Modo em pé / modo deitado** — selo discreto na tela
 - 🎛️ **Central** (botão no topo) — Configurações (modo dark preto / light branco e mais), Rostos registrados, Como funciona e **Apoie o projeto** (Pix Nubank)
 - ⚠️ Alerta de objetos perigosos (faca, tesoura, tomada, escada, piscina, fogo…)
 
@@ -37,6 +36,16 @@ O APK é compilado automaticamente pelo **GitHub Actions** a cada atualização 
 - **ML Kit** (visão computacional offline: objetos, rótulos de cena, rostos, pose/mãos)
 - **TTS pt-BR** (voz brasileira nativa do Android)
 - GitHub Actions compilando o APK na nuvem
+
+## 🆕 Novidades da v1.1 (correções)
+
+- 🛡️ **Anti-falsos-positivos**: detecção rigorosa — um objeto só aparece se for detectado de forma estável por vários quadros seguidos. Apontou pro nada → nada aparece.
+- 🔌 **Tomada identificada corretamente** (sem virar "remédio"): só o rótulo de maior confiança e estável nomeia o objeto
+- ✋ **Rastreio das mãos melhorado**: modelo preciso de pose, pontos conectados (pulso → dedos) e só com pessoa real na cena
+- 🤫 **Sem fala de "modo deitado / modo em pé"** (virou apenas um selo discreto na tela)
+- 🚫 **Zoom do rosto removido** e rosto fantasma corrigido: rosto só aparece se for real, grande o suficiente e estável
+- 🎛️ Nova configuração **"Detecção rigorosa"** (ligada por padrão)
+- 🗣️ Voz com intervalos educados — sem spam de falas
 
 ## 🗺️ Próximas versões (v2)
 

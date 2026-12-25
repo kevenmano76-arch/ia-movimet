@@ -172,6 +172,12 @@ private fun PaginaConfiguracoes(cfg: VigiaSettings, updateCfg: (VigiaSettings) -
         ) { updateCfg(cfg.copy(dark = it)) }
 
         ItemSwitch(
+            titulo = "Detecção rigorosa (recomendado)",
+            subtitulo = "Ligado, o VigIA só mostra o que tem certeza — bem menos detecção falsa",
+            checked = cfg.strictMode
+        ) { updateCfg(cfg.copy(strictMode = it)) }
+
+        ItemSwitch(
             titulo = "Chat de voz",
             subtitulo = "Ligado, o VigIA fala tudo que rastreia: o que é, status e mais",
             checked = cfg.voiceChat
@@ -370,7 +376,7 @@ private fun PaginaComoFunciona() {
         ItemInfo("🐾", "Animais", "Mostra qual animal é e estima o comportamento: calmo, normal ou sinais de agressividade.")
         ItemInfo("✋", "Mãos", "Os pontinhos mostram o rastreio das mãos, como os 'poros' do rastreio do rosto.")
         ItemInfo("🗣️", "Falar com VigIA", "Na aba lateral você conversa por texto ou voz. Ligue o chat de voz e ele fala tudo que rastreia.")
-        ItemInfo("📱", "Modo em pé / deitado", "O VigIA avisa quando o celular está em pé ou deitado.")
+        ItemInfo("📱", "Modo em pé / deitado", "O VigIA mostra um selo discreto quando o celular está em pé ou deitado.")
         Spacer(Modifier.height(8.dp))
         Text(
             "Na versão 2: reconhecimento automático dos rostos registrados, idade e sexo com modelos de IA treinados e muito mais. 🚀",
