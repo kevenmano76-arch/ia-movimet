@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Colchetes de foco da câmera (cantos) -->
+    <path
+        android:pathData="M28,42 L28,30 L40,30"
+        android:strokeColor="#FF7A1A"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M80,42 L80,30 L68,30"
+        android:strokeColor="#FF7A1A"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M28,66 L28,78 L40,78"
+        android:strokeColor="#FF7A1A"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M80,66 L80,78 L68,78"
+        android:strokeColor="#FF7A1A"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+
+    <!-- Contorno do olho -->
+    <path
+        android:pathData="M54,40 C66,40 75,47 79,54 C75,61 66,68 54,68 C42,68 33,61 29,54 C33,47 42,40 54,40 Z"
+        android:strokeColor="#FF7A1A"
+        android:strokeWidth="4"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+
+    <!-- Íris / pupila -->
+    <path
+        android:fillColor="#FF7A1A"
+        android:pathData="M54,46 A8,8 0 1,0 54.01,46 Z" />
+    <path
+        android:fillColor="#FFD2A8"
+        android:pathData="M51,50 A2.4,2.4 0 1,0 51.01,50 Z" />
+</vector>
