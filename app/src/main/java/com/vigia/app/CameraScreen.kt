@@ -333,7 +333,7 @@ fun CameraRootScreen(
                 .fillMaxSize()
                 .pointerInput(vision) {
                     detectTapGestures { toque ->
-                        val v = vision ?:@detectTapGestures
+                        val v = vision ?: return@detectTapGestures
                         val viewW = size.width.toFloat()
                         val viewH = size.height.toFloat()
                         // Tocou em um rosto?

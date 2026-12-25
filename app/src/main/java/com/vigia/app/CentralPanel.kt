@@ -3,6 +3,7 @@ package com.vigia.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -67,6 +68,7 @@ const val PIX_KEY_FORMATADA = "(88) 99400-5010"
  * Configurações, Rostos registrados, Como funciona e Apoie o projeto.
  * As opções rolam para o lado (pager horizontal).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CentralPanel(
     cfg: VigiaSettings,

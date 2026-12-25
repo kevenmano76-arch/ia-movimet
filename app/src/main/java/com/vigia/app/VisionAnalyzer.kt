@@ -191,9 +191,9 @@ class VisionAnalyzer(
                                     TrackedFace(
                                         id = index,
                                         rect = RectF(face.boundingBox),
-                                        smile = face.smilingProbability,
-                                        olhoEsq = face.leftEyeOpenProbability,
-                                        olhoDir = face.rightEyeOpenProbability,
+                                        smile = face.smilingProbability ?: -1f,
+                                        olhoEsq = face.leftEyeOpenProbability ?: -1f,
+                                        olhoDir = face.rightEyeOpenProbability ?: -1f,
                                         contours = contours
                                     )
                                 )
