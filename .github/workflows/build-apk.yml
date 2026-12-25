@@ -27,6 +27,7 @@ jobs:
           gradle-version: '8.6'
 
       - name: Compilar APK
+        shell: bash
         run: gradle :app:assembleDebug --stacktrace 2>&1 | tee build-log.txt
 
       - name: Salvar log no repositório (somente se falhar)
