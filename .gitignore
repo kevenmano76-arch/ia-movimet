@@ -1,0 +1,15 @@
+# Arquivos gerados / locais
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/captures
+.externalNativeBuild
+.cxx
+build/
+app/build/
+
+# Modelo do MediaPipe é baixado no CI, não vai pro git
+app/src/main/assets/hand_landmarker.task
+*.task

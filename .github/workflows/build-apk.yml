@@ -1,0 +1,77 @@
+name: Build APK MãoTrack
+
+on:
+  push:
+    branches: ["main", "arena/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.6"
+
+      - name: Baixar modelo MediaPipe (hand_landmarker.task)
+        run: |
+          mkdir -p app/src/main/assets
+          curl --retry 5 --retry-delay 3 -L -o app/src/main/assets/hand_landmarker.task "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+          echo "Tamanho do modelo:"
+          ls -la app/src/main/assets/hand_landmarker.task
+          SIZE=$(stat -c%s app/src/main/assets/hand_landmarker.task)
+          if [ "$SIZE" -lt 1000000 ]; then echo "ERRO: modelo muito pequeno ($SIZE bytes)"; exit 1; fi
+
+      - name: Compilar APK
+        shell: bash
+        run: gradle :app:assembleDebug --stacktrace 2>&1 | tee build-log.txt
+
+      - name: Salvar log no repositório (somente se falhar)
+        if: failure()
+        run: |
+          cp build-log.txt ultimo-build.log 2>/dev/null || true
+          git config user.email "ci@arena.dev"
+          git config user.name "CI"
+          git add ultimo-build.log
+          git commit -m "[skip ci] build log" || true
+          git push origin HEAD
+
+      - name: Guardar APK como artefato
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MaoTrack-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publicar Release com o APK (somente main)
+        if: success() && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: maotrack-v1.${{ github.run_number }}
+          name: "MãoTrack v1 — build ${{ github.run_number }}"
+          files: app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          body: |
+            MãoTrack v1 — rastreamento de mãos em tempo real (estilo Meta Quest 3S).
+
+            Como instalar:
+            Baixe o app-debug.apk abaixo no celular, toque nele e permita a instalação de fontes desconhecidas.
+
+            Como usar:
+            - Aponte a câmera frontal para a sua mão.
+            - Botão superior direito abre o menu (cores e modo leve).
+            - FPS no canto superior esquerdo.
