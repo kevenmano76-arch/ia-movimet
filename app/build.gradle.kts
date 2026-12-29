@@ -69,4 +69,7 @@ dependencies {
 
     // MediaPipe Tasks Vision (HandLandmarker)
     implementation("com.google.mediapipe:tasks-vision:0.10.35")
+
+    // Coroutines (inicializar o MediaPipe fora da thread principal)
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 }

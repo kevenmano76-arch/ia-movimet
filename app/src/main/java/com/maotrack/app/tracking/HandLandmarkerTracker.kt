@@ -55,7 +55,7 @@ class HandLandmarkerTracker(
         }
     }
 
-    private fun createLandmarker(delegate: BaseOptions.Delegate): HandLandmarker {
+    private fun createLandmarker(delegate: Delegate): HandLandmarker {
         val baseOptions = BaseOptions.builder()
             .setModelAssetPath(MODEL_ASSET)
             .setDelegate(delegate)
