@@ -14,11 +14,6 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,15 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -108,7 +95,7 @@ fun HandTrackApp(viewModel: HandTrackViewModel = viewModel()) {
 
     val previewView = remember {
         PreviewView(context).apply {
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
             scaleType = PreviewView.ScaleType.FILL_CENTER
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -149,8 +136,9 @@ fun HandTrackApp(viewModel: HandTrackViewModel = viewModel()) {
         )
     }
 
-    val frame by viewModel.frame.collectAsState()
-    val fps by viewModel.fps.collectAsState()
+    // frame/fps são coletados só nos componentes filhos (HandOverlayFromViewModel,
+    // FpsBadge, NoHandsHint). Assim a tela — e principalmente o menu aberto —
+    // não recompõe a cada frame do MediaPipe (causava travamento/crash no menu).
 
     Box(
         modifier = Modifier
@@ -175,37 +163,21 @@ fun HandTrackApp(viewModel: HandTrackViewModel = viewModel()) {
             )
 
             // ---- Contorno da mão (modo único) ----
-            frame?.let { f ->
-                HandOverlay(
-                    hands = f.hands,
-                    lineColor = argbToColor(settings.lineColor),
-                    glowColor = argbToColor(settings.palmColor),
-                    dotColor = argbToColor(settings.dotColor),
-                    lineWidth = settings.lineWidth,
-                    imageWidth = f.imageWidth,
-                    imageHeight = f.imageHeight,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            HandOverlayFromViewModel(
+                viewModel = viewModel,
+                settings = settings,
+                modifier = Modifier.fillMaxSize()
+            )
 
             // ---- FPS (canto superior esquerdo) ----
             if (settings.showFps) {
-                Box(
+                FpsBadge(
+                    viewModel = viewModel,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .statusBarsPadding()
                         .padding(16.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = "$fps FPS",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                }
+                )
             }
 
             // ---- Botão do menu (canto superior direito) ----
@@ -220,36 +192,24 @@ fun HandTrackApp(viewModel: HandTrackViewModel = viewModel()) {
                         .background(Color.Black.copy(alpha = 0.45f))
                         .clickable { menuOpen = true }
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Menu,
-                        contentDescription = "Menu",
-                        tint = Color.White,
-                        modifier = Modifier
-                            .size(26.dp)
-                            .align(Alignment.Center)
+                    Text(
+                        text = "☰",
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        modifier = Modifier.align(Alignment.Center)
                     )
                 }
             }
 
             // ---- Dica quando nenhuma mão está na tela ----
-            val noHands = frame == null || frame!!.hands.isEmpty()
-            if (noHands && errorMessage == null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 24.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.5f))
-                        .padding(horizontal = 18.dp, vertical = 9.dp)
-                ) {
-                    Text(
-                        text = "Aponte sua mão para a câmera",
-                        color = Color.White,
-                        fontSize = 14.sp
-                    )
-                }
-            }
+            NoHandsHint(
+                viewModel = viewModel,
+                hasError = errorMessage != null,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 24.dp)
+            )
 
             // ---- Mensagem de erro (ex.: modelo não iniciou) ----
             errorMessage?.let { msg ->
@@ -266,7 +226,7 @@ fun HandTrackApp(viewModel: HandTrackViewModel = viewModel()) {
                 }
             }
 
-            // ---- Menu lateral (desliza da direita) ----
+            // ---- Menu lateral (painel simples à direita) ----
             if (menuOpen) {
                 Box(
                     modifier = Modifier
@@ -274,20 +234,76 @@ fun HandTrackApp(viewModel: HandTrackViewModel = viewModel()) {
                         .background(Color.Black.copy(alpha = 0.4f))
                         .clickable { menuOpen = false }
                 )
+                Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                    SettingsPanel(
+                        settings = settings,
+                        onSettingsChange = { settings = it },
+                        onClose = { menuOpen = false }
+                    )
+                }
             }
+        }
+    }
+}
 
-            AnimatedVisibility(
-                visible = menuOpen,
-                enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-                exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
-                modifier = Modifier.align(Alignment.CenterEnd)
-            ) {
-                SettingsPanel(
-                    settings = settings,
-                    onSettingsChange = { settings = it },
-                    onClose = { menuOpen = false }
-                )
-            }
+@Composable
+private fun HandOverlayFromViewModel(
+    viewModel: HandTrackViewModel,
+    settings: AppSettings,
+    modifier: Modifier = Modifier
+) {
+    val frame by viewModel.frame.collectAsState()
+    val f = frame ?: return
+    HandOverlay(
+        hands = f.hands,
+        lineColor = argbToColor(settings.lineColor),
+        glowColor = argbToColor(settings.palmColor),
+        dotColor = argbToColor(settings.dotColor),
+        lineWidth = settings.lineWidth,
+        imageWidth = f.imageWidth,
+        imageHeight = f.imageHeight,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun FpsBadge(viewModel: HandTrackViewModel, modifier: Modifier = Modifier) {
+    val fps by viewModel.fps.collectAsState()
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.45f))
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = "$fps FPS",
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp
+        )
+    }
+}
+
+@Composable
+private fun NoHandsHint(
+    viewModel: HandTrackViewModel,
+    hasError: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val frame by viewModel.frame.collectAsState()
+    val noHands = frame == null || frame!!.hands.isEmpty()
+    if (noHands && !hasError) {
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color.Black.copy(alpha = 0.5f))
+                .padding(horizontal = 18.dp, vertical = 9.dp)
+        ) {
+            Text(
+                text = "Aponte sua mão para a câmera",
+                color = Color.White,
+                fontSize = 14.sp
+            )
         }
     }
 }
@@ -354,13 +370,14 @@ private fun SettingsPanel(
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            IconButton(onClick = onClose) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Fechar menu",
-                    tint = Color.White
-                )
-            }
+            Text(
+                text = "✕",
+                color = Color.White,
+                fontSize = 20.sp,
+                modifier = Modifier
+                    .clickable { onClose() }
+                    .padding(8.dp)
+            )
         }
 
         Spacer(modifier = Modifier.height(20.dp))
@@ -394,12 +411,33 @@ private fun SettingsPanel(
             color = Color(0xFF90A4AE),
             fontSize = 12.sp
         )
-        Slider(
-            value = settings.lineWidth,
-            onValueChange = { onSettingsChange(settings.copy(lineWidth = it)) },
-            valueRange = 4f..16f,
-            steps = 11
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                onClick = {
+                    onSettingsChange(
+                        settings.copy(lineWidth = (settings.lineWidth - 2f).coerceIn(4f, 16f))
+                    )
+                }
+            ) {
+                Text(text = "-")
+            }
+            Text(
+                text = settings.lineWidth.toInt().toString(),
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 14.dp)
+            )
+            Button(
+                onClick = {
+                    onSettingsChange(
+                        settings.copy(lineWidth = (settings.lineWidth + 2f).coerceIn(4f, 16f))
+                    )
+                }
+            ) {
+                Text(text = "+")
+            }
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -444,13 +482,12 @@ private fun SettingsPanel(
                         .clip(CircleShape)
                         .background(Color(0xFF00E5FF))
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        tint = Color.Black,
-                        modifier = Modifier
-                            .size(17.dp)
-                            .align(Alignment.Center)
+                    Text(
+                        text = "✓",
+                        color = Color.Black,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.Center)
                     )
                 }
                 Spacer(modifier = Modifier.width(10.dp))
@@ -471,7 +508,7 @@ private fun SettingsPanel(
 
         Spacer(modifier = Modifier.height(24.dp))
         Text(
-            text = "MãoTrack v1.0.1 • MediaPipe HandLandmarker",
+            text = "MãoTrack v1.0.2 • MediaPipe HandLandmarker",
             color = Color(0xFF607D8B),
             fontSize = 11.sp,
             modifier = Modifier.fillMaxWidth(),
@@ -520,7 +557,9 @@ private fun SwitchRow(
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Button(onClick = { onCheckedChange(!checked) }) {
+            Text(text = if (checked) "Ligado" else "Desligado")
+        }
     }
 }
 
@@ -584,17 +623,16 @@ private fun ColorPicker(
                         .clickable { onSelect(preset) }
                 ) {
                     if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = null,
-                            tint = if (preset == 0xFFFFFFFFL || preset == 0xFFFFFF00L) {
+                        Text(
+                            text = "✓",
+                            color = if (preset == 0xFFFFFFFFL || preset == 0xFFFFFF00L) {
                                 Color.Black
                             } else {
                                 Color.White
                             },
-                            modifier = Modifier
-                                .size(20.dp)
-                                .align(Alignment.Center)
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.align(Alignment.Center)
                         )
                     }
                 }
