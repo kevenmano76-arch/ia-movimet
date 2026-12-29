@@ -8,6 +8,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 
@@ -45,10 +46,10 @@ class HandLandmarkerTracker(
         if (landmarker != null) return
         // 1ª tentativa: GPU. Se o aparelho não suportar, cai para CPU.
         try {
-            landmarker = createLandmarker(BaseOptions.Delegate.GPU)
+            landmarker = createLandmarker(Delegate.GPU)
         } catch (e: Exception) {
             try {
-                landmarker = createLandmarker(BaseOptions.Delegate.CPU)
+                landmarker = createLandmarker(Delegate.CPU)
             } catch (e2: Exception) {
                 onError("Não consegui iniciar o rastreamento: ${e2.message}")
             }
