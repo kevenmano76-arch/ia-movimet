@@ -2,8 +2,10 @@ package com.maotrack.app.tracking
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.os.SystemClock
+import android.util.Log
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.google.mediapipe.framework.image.BitmapImageBuilder
@@ -14,11 +16,20 @@ import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 
 /**
  * Câmera (CameraX ImageAnalysis) -> Bitmap -> MediaPipe HandLandmarker
- * em modo LIVE_STREAM (GPU, com fallback para CPU).
+ * em modo LIVE_STREAM.
  *
- * Os resultados chegam pelo callback [onResult] com os 21 pontos
- * normalizados de cada mão + o tamanho (pixels) da imagem rotacionada
- * que foi analisada. O desenho na tela fica por conta de [HandOverlay].
+ * Correções importantes desta versão (o app fechava ao mostrar a mão):
+ *  - O modelo é criado e usado SOMENTE na thread do analisador da câmera
+ *    (antes era criado numa thread IO qualquer e usado na thread da câmera;
+ *    com o delegate GPU isso derrubava o processo em vários aparelhos).
+ *  - Delegate fixo em CPU: mais lento que GPU, mas não depende do driver
+ *    gráfico do aparelho — era a principal causa de crash/sem detecção.
+ *  - A imagem chega em RGBA quando possível (cópia rápida do CameraX);
+ *    a conversão YUV manual fica só como reserva.
+ *  - Qualquer erro (inclusive Error de biblioteca nativa) é capturado:
+ *    um frame ruim nunca derruba o app inteiro.
+ *  - Throttle de frames + guarda de "inferência em andamento" para não
+ *    sobrecarregar CPU/memória em celulares fracos.
  */
 class HandLandmarkerTracker(
     private val context: Context,
@@ -33,33 +44,67 @@ class HandLandmarkerTracker(
     private var landmarker: HandLandmarker? = null
 
     @Volatile
+    private var initialized = false
+
+    @Volatile
+    private var initFailed = false
+
+    @Volatile
+    private var inferenceInProgress = false
+
+    @Volatile
+    private var closed = false
+
+    /** Modo leve: processa ~15 fps em vez de ~30 fps. */
+    @Volatile
     var lightMode: Boolean = false
 
     /** Câmera frontal espelha a imagem (prévia de selfie) antes de analisar. */
     @Volatile
     var isFrontCamera: Boolean = true
 
-    private var frameCounter = 0L
     private var lastTimestampMs = 0L
 
+    @Volatile
+    private var lastSubmitMs = 0L
+
+    @Volatile
+    private var lastImageWidth = 640
+
+    @Volatile
+    private var lastImageHeight = 480
+
+    /**
+     * Mantido por compatibilidade, mas hoje é seguro chamar de qualquer
+     * thread: quem realmente cria o modelo é a thread do analisador,
+     * na primeira vez que um frame chega (ver [ensureInitialized]).
+     */
     fun init() {
-        if (landmarker != null) return
-        // 1ª tentativa: GPU. Se o aparelho não suportar, cai para CPU.
-        try {
-            landmarker = createLandmarker(Delegate.GPU)
-        } catch (e: Exception) {
+        ensureInitialized()
+    }
+
+    private fun ensureInitialized() {
+        if (initialized || initFailed || closed) return
+        synchronized(this) {
+            if (initialized || initFailed || closed) return
             try {
-                landmarker = createLandmarker(Delegate.CPU)
-            } catch (e2: Exception) {
-                onError("Não consegui iniciar o rastreamento: ${e2.message}")
+                landmarker = createLandmarker()
+                initialized = true
+                Log.d(TAG, "HandLandmarker criado (CPU)")
+            } catch (t: Throwable) {
+                // Throwable (e não só Exception): erros de biblioteca nativa
+                // (UnsatisfiedLinkError etc.) também são capturados aqui.
+                initFailed = true
+                Log.e(TAG, "Falha ao iniciar o HandLandmarker", t)
+                onError("Não consegui iniciar o rastreamento (${t.message ?: t.javaClass.simpleName}).")
             }
         }
     }
 
-    private fun createLandmarker(delegate: Delegate): HandLandmarker {
+    private fun createLandmarker(): HandLandmarker {
         val baseOptions = BaseOptions.builder()
             .setModelAssetPath(MODEL_ASSET)
-            .setDelegate(delegate)
+            .setDelegate(Delegate.CPU)
             .build()
 
         val options = HandLandmarker.HandLandmarkerOptions.builder()
@@ -70,32 +115,47 @@ class HandLandmarkerTracker(
             .setNumHands(2)
             .setRunningMode(RunningMode.LIVE_STREAM)
             .setResultListener { result, _ ->
-                val hands = result.landmarks().map { hand ->
-                    hand.map { lm -> lm.x() to lm.y() }
+                try {
+                    val hands = result.landmarks()
+                        .filter { hand ->
+                            hand.size == 21 && hand.all { lm ->
+                                lm.x().isFinite() && lm.y().isFinite()
+                            }
+                        }
+                        .map { hand -> hand.map { lm -> lm.x() to lm.y() } }
+                    onResult(hands, lastImageWidth, lastImageHeight)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Erro ao processar resultado do MediaPipe", t)
+                } finally {
+                    inferenceInProgress = false
                 }
-                // O tamanho da imagem é o do último frame enviado (ver analyze).
-                onResult(hands, lastImageWidth, lastImageHeight)
+            }
+            .setErrorListener { error ->
+                inferenceInProgress = false
+                Log.e(TAG, "MediaPipe erro de inferência", error)
+                onError("Erro no rastreamento: ${error.message ?: "erro desconhecido"}")
             }
             .build()
 
         return HandLandmarker.createFromOptions(context, options)
     }
 
-    @Volatile
-    private var lastImageWidth = 640
-
-    @Volatile
-    private var lastImageHeight = 480
-
     override fun analyze(image: ImageProxy) {
         try {
-            frameCounter++
-            // Modo leve: processa um frame sim, um não (economiza CPU/GPU).
-            if (lightMode && frameCounter % 2L == 1L) return
+            ensureInitialized()
+            if (!initialized) return
 
             val lm = landmarker ?: return
 
-            val source = yuv420ToBitmap(image)
+            // Throttle: no máximo ~30 fps (normal) ou ~15 fps (modo leve).
+            val now = SystemClock.uptimeMillis()
+            val minIntervalMs = if (lightMode) 66L else 33L
+            if (now - lastSubmitMs < minIntervalMs) return
+
+            // Se ainda tem inferência em andamento, descarta este frame.
+            if (inferenceInProgress) return
+
+            val source = imageToBitmap(image)
             val rotation = image.imageInfo.rotationDegrees
             val bitmap = rotateAndMaybeMirror(source, rotation)
             if (bitmap !== source) source.recycle()
@@ -105,31 +165,58 @@ class HandLandmarkerTracker(
 
             val mpImage = BitmapImageBuilder(bitmap).build()
 
-            val now = SystemClock.uptimeMillis()
             val timestamp = synchronized(this) {
                 val ts = if (now <= lastTimestampMs) lastTimestampMs + 1 else now
                 lastTimestampMs = ts
                 ts
             }
-            lm.detectAsync(mpImage, timestamp)
-        } catch (e: Exception) {
-            // Não derruba o app por causa de um frame ruim.
+
+            inferenceInProgress = true
+            lastSubmitMs = now
+            try {
+                lm.detectAsync(mpImage, timestamp)
+            } catch (t: Throwable) {
+                inferenceInProgress = false
+                Log.e(TAG, "detectAsync falhou", t)
+            }
+        } catch (t: Throwable) {
+            // Um frame ruim jamais derruba o app.
+            Log.e(TAG, "Falha ao analisar frame da câmera", t)
         } finally {
             image.close()
         }
     }
 
     fun close() {
-        try {
-            landmarker?.close()
-        } catch (_: Exception) {
+        closed = true
+        synchronized(this) {
+            try {
+                landmarker?.close()
+            } catch (t: Throwable) {
+                Log.e(TAG, "Erro ao fechar HandLandmarker", t)
+            }
+            landmarker = null
+            initialized = false
+            inferenceInProgress = false
         }
-        landmarker = null
     }
 
     // -----------------------------------------------------------------
-    // Conversão YUV_420_888 (CameraX) -> Bitmap ARGB, sem dependências.
+    // Conversão do frame -> Bitmap
+    // RGBA (preferido, rápido) ou YUV_420_888 (reserva, manual).
     // -----------------------------------------------------------------
+
+    private fun imageToBitmap(image: ImageProxy): Bitmap {
+        return if (image.format == ImageFormat.RGBA_8888) {
+            val bitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+            val buffer = image.planes[0].buffer.duplicate()
+            buffer.rewind()
+            bitmap.copyPixelsFromBuffer(buffer)
+            bitmap
+        } else {
+            yuv420ToBitmap(image)
+        }
+    }
 
     private fun yuv420ToBitmap(image: ImageProxy): Bitmap {
         val width = image.width
@@ -192,6 +279,7 @@ class HandLandmarkerTracker(
     }
 
     companion object {
+        private const val TAG = "MaoTrackTracker"
         const val MODEL_ASSET = "hand_landmarker.task"
     }
 }

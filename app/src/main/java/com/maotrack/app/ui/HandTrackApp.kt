@@ -3,6 +3,7 @@ package com.maotrack.app.ui
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
 import android.util.Size
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -76,8 +77,6 @@ import com.maotrack.app.data.SettingsRepository
 import com.maotrack.app.tracking.HandLandmarkerTracker
 import com.maotrack.app.tracking.HandOverlay
 import com.maotrack.app.viewmodel.HandTrackViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -125,9 +124,9 @@ fun HandTrackApp(viewModel: HandTrackViewModel = viewModel()) {
         onDispose { cameraExecutor.shutdownNow() }
     }
 
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { tracker.init() }
-    }
+    // O HandLandmarker é criado preguiçosamente na thread do analisador
+    // da câmera (tracker.init/analyze). Criar em outra thread e usar na
+    // câmera derrubava o app em vários aparelhos — corrigido no tracker.
 
     LaunchedEffect(settings) {
         repository.save(settings)
@@ -135,7 +134,10 @@ fun HandTrackApp(viewModel: HandTrackViewModel = viewModel()) {
         viewModel.lightMode.value = settings.lightMode
     }
 
-    LaunchedEffect(hasPermission, settings.lightMode) {
+    // Liga a câmera uma única vez. O modo leve NÃO religa a câmera
+    // (só reduz os fps no tracker) — religar ao abrir/mexer no menu
+    // era mais uma fonte de crash.
+    LaunchedEffect(hasPermission) {
         if (!hasPermission) return@LaunchedEffect
         bindCamera(
             context = context,
@@ -143,7 +145,7 @@ fun HandTrackApp(viewModel: HandTrackViewModel = viewModel()) {
             previewView = previewView,
             tracker = tracker,
             executor = cameraExecutor,
-            lightMode = settings.lightMode
+            onError = { msg -> errorMessage = msg }
         )
     }
 
@@ -469,7 +471,7 @@ private fun SettingsPanel(
 
         Spacer(modifier = Modifier.height(24.dp))
         Text(
-            text = "MãoTrack v1.0 • MediaPipe HandLandmarker",
+            text = "MãoTrack v1.0.1 • MediaPipe HandLandmarker",
             color = Color(0xFF607D8B),
             fontSize = 11.sp,
             modifier = Modifier.fillMaxWidth(),
@@ -611,47 +613,74 @@ private fun bindCamera(
     previewView: PreviewView,
     tracker: HandLandmarkerTracker,
     executor: ExecutorService,
-    lightMode: Boolean
+    onError: (String) -> Unit
 ) {
     val providerFuture = ProcessCameraProvider.getInstance(context)
     providerFuture.addListener(
         {
+            var bound = false
+            var lastError: Throwable? = null
             try {
                 val provider = providerFuture.get()
-                provider.unbindAll()
 
-                val targetSize = if (lightMode) Size(640, 480) else Size(1280, 720)
-
-                val preview = Preview.Builder()
-                    .setTargetResolution(targetSize)
-                    .build()
-                preview.setSurfaceProvider(previewView.surfaceProvider)
-
-                val analysis = ImageAnalysis.Builder()
-                    .setTargetResolution(targetSize)
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
-                analysis.setAnalyzer(executor, tracker)
+                // Análise em 960x540 (bem mais leve que 720p) e prévia 720p —
+                // mesma proporção 16:9, então o contorno continua alinhado.
+                val previewTarget = Size(1280, 720)
+                val analysisTarget = Size(960, 540)
 
                 val frontSelector = CameraSelector.Builder()
                     .requireLensFacing(CameraSelector.LENS_FACING_FRONT)
                     .build()
+                val selectors = listOf(
+                    frontSelector to true,
+                    CameraSelector.DEFAULT_BACK_CAMERA to false
+                )
+                val formats = listOf(
+                    ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888,
+                    ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888
+                )
 
-                tracker.isFrontCamera = true
-                try {
-                    provider.bindToLifecycle(lifecycleOwner, frontSelector, preview, analysis)
-                } catch (e: Exception) {
-                    // Aparelho sem câmera frontal utilizável: usa a traseira.
-                    tracker.isFrontCamera = false
-                    provider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        analysis
-                    )
+                outer@ for ((selector, isFront) in selectors) {
+                    for (format in formats) {
+                        try {
+                            provider.unbindAll()
+
+                            val preview = Preview.Builder()
+                                .setTargetResolution(previewTarget)
+                                .build()
+                            preview.setSurfaceProvider(previewView.surfaceProvider)
+
+                            val analysis = ImageAnalysis.Builder()
+                                .setTargetResolution(analysisTarget)
+                                .setOutputImageFormat(format)
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .build()
+                            analysis.setAnalyzer(executor, tracker)
+
+                            provider.bindToLifecycle(
+                                lifecycleOwner,
+                                selector,
+                                preview,
+                                analysis
+                            )
+                            tracker.isFrontCamera = isFront
+                            bound = true
+                            break@outer
+                        } catch (t: Throwable) {
+                            lastError = t
+                            Log.e("MaoTrackCamera", "Falha ao vincular câmera (formato=$format)", t)
+                        }
+                    }
                 }
-            } catch (e: Exception) {
-                // Falha ao abrir a câmera: a tela de dica/erro continua visível.
+
+                if (!bound) {
+                    onError("Não consegui abrir a câmera (${lastError?.message ?: "erro desconhecido"}).")
+                }
+            } catch (t: Throwable) {
+                Log.e("MaoTrackCamera", "Falha ao abrir a câmera", t)
+                if (!bound) {
+                    onError("Não consegui abrir a câmera (${t.message ?: "erro desconhecido"}).")
+                }
             }
         },
         ContextCompat.getMainExecutor(context)

@@ -15,6 +15,7 @@ class SettingsRepository(context: Context) {
         dotColor = prefs.getLong("dotColor", 0xFFFFFFFF),
         palmColor = prefs.getLong("palmColor", 0xFF00B0FF),
         lineWidth = prefs.getFloat("lineWidth", 8f)
+            .takeIf { it.isFinite() }?.coerceIn(4f, 16f) ?: 8f
     )
 
     fun save(s: AppSettings) {

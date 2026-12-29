@@ -23,7 +23,14 @@ class HandTrackViewModel : ViewModel() {
         imageWidth: Int = 640,
         imageHeight: Int = 480
     ) {
-        _frame.value = HandFrame(hands, imageWidth, imageHeight)
+        val safeHands = hands.filter { hand ->
+            hand.size == 21 && hand.all { it.first.isFinite() && it.second.isFinite() }
+        }
+        _frame.value = HandFrame(
+            safeHands,
+            imageWidth.coerceAtLeast(1),
+            imageHeight.coerceAtLeast(1)
+        )
         val now = System.currentTimeMillis()
         synchronized(stamps) {
             stamps.add(now)

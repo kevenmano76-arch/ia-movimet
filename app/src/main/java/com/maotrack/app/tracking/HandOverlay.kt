@@ -1,5 +1,6 @@
 package com.maotrack.app.tracking
 
+import android.util.Log
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ fun HandOverlay(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
+        try {
         if (hands.isEmpty()) return@Canvas
 
         val wImg = imageWidth.coerceAtLeast(1).toFloat()
@@ -62,11 +64,14 @@ fun HandOverlay(
             Offset(offX + p.x * scale, offY + p.y * scale)
 
         // Espessura proporcional à tela (a configuração é um multiplicador).
-        val baseStroke = ((lineWidth / 8f) * (size.minDimension * 0.014f))
+        val safeLineWidth = if (lineWidth.isFinite()) lineWidth else 8f
+        val baseStroke = ((safeLineWidth / 8f) * (size.minDimension * 0.014f))
+            .let { if (it.isFinite()) it else 8f }
             .coerceIn(2f, 32f)
 
         for (hand in hands) {
-            if (hand.size < 21) continue
+            if (hand.size != 21) continue
+            if (hand.any { !it.first.isFinite() || !it.second.isFinite() }) continue
 
             // Pontos em coordenadas de pixel da imagem analisada.
             val pts: List<Offset> = hand.map { Offset(it.first * wImg, it.second * hImg) }
@@ -144,6 +149,10 @@ fun HandOverlay(
                     center = c
                 )
             }
+        }
+        } catch (t: Throwable) {
+            // Desenho jamais derruba o app: pontos estranhos são só ignorados.
+            Log.e("MaoTrackOverlay", "Erro ao desenhar contorno", t)
         }
     }
 }
