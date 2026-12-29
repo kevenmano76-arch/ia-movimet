@@ -207,7 +207,9 @@ class HandLandmarkerTracker(
     // -----------------------------------------------------------------
 
     private fun imageToBitmap(image: ImageProxy): Bitmap {
-        return if (image.format == ImageFormat.RGBA_8888) {
+        // Pedimos só RGBA ou YUV_420_888 ao CameraX: se não for YUV, é RGBA.
+        // (Não existe ImageFormat.RGBA_8888 no Android — por isso a checagem é invertida.)
+        return if (image.format != ImageFormat.YUV_420_888) {
             val bitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
             val buffer = image.planes[0].buffer.duplicate()
             buffer.rewind()
