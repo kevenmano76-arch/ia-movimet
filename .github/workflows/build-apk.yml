@@ -49,27 +49,33 @@ jobs:
           git commit -m "[skip ci] build log" || true
           git push origin HEAD
 
+      - name: Renomear APK para MaoTrack.apk
+        if: success()
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/MaoTrack.apk
+
       - name: Guardar APK como artefato
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: MaoTrack-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/MaoTrack.apk
 
       - name: Publicar Release com o APK (somente main)
         if: success() && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: maotrack-v1.${{ github.run_number }}
-          name: "MãoTrack v1 — build ${{ github.run_number }}"
-          files: app/build/outputs/apk/debug/app-debug.apk
+          name: "MãoTrack v1.0.1 — build ${{ github.run_number }}"
+          files: app/build/outputs/apk/debug/MaoTrack.apk
           fail_on_unmatched_files: true
           overwrite_files: true
           body: |
-            MãoTrack v1 — rastreamento de mãos em tempo real (estilo Meta Quest 3S).
+            MãoTrack v1.0.1 — rastreamento de mãos em tempo real (estilo Meta Quest 3S).
+
+            Correção desta versão: o app fechava ao mostrar a mão e ao abrir o menu. O rastreador foi refeito (CPU estável, criação do modelo na thread da câmera, análise mais leve) e qualquer erro agora é tratado sem fechar o app.
 
             Como instalar:
-            Baixe o app-debug.apk abaixo no celular, toque nele e permita a instalação de fontes desconhecidas.
+            Baixe o MaoTrack.apk abaixo no celular, toque nele e permita a instalação de fontes desconhecidas.
 
             Como usar:
             - Aponte a câmera frontal para a sua mão.
