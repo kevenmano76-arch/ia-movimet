@@ -112,7 +112,7 @@ class HandLandmarkerTracker(
             .setMinHandDetectionConfidence(0.5f)
             .setMinHandPresenceConfidence(0.5f)
             .setMinTrackingConfidence(0.5f)
-            .setNumHands(2)
+            .setNumHands(1) // 1 mão: bem mais leve/estável em celular fraco
             .setRunningMode(RunningMode.LIVE_STREAM)
             .setResultListener { result, _ ->
                 try {
